@@ -20,9 +20,8 @@ final class RaceEngine: ObservableObject {
     private var currentRun = 0
     private var currentRaceId = UUID()
     private var timeoutItem: DispatchWorkItem?
-    private var raceT0ForRun: [Int: Double] = [:]
-    private var raceIdForRun: [Int: UUID] = [:]
-    private var acceptedRawForRun: [Int: Double] = [:]
+    /// Arrivi accettati dal secondo telefono, per abbinare la sua immagine del fotofinish
+    private var accepted: [(raw: Double, raceId: UUID, base: Double)] = []
     private var remoteUnc: Double?
     private var rearmTime = 0.0
 
@@ -64,6 +63,27 @@ final class RaceEngine: ObservableObject {
     @Published var calibrating = false
     @Published var calibCount = 0
     @Published var calibMessage = ""
+
+    /// Partenza in attesa dell'arrivo (traguardo lontano).
+    /// shortcut: resta solo in memoria, tenere l'app aperta fino alla ricezione.
+    struct FarStart {
+        let raceId: UUID
+        let t0: Double
+        let distance: Double
+        let runners: [String]
+        let sessionId: UUID?
+        let mode: RaceMode
+        var reactionMs: Double?
+        var first: Double?
+    }
+    @Published var farStarts: [FarStart] = []
+    @Published var recoveryEnd: Date?
+
+    var farActive: Bool {
+        settings.farMode && mode.usesRemote && !(mode == .flying && reversed)
+    }
+
+    var farWaiting: Int { farStarts.filter { $0.first == nil }.count }
 
     /// Istante di partenza (orologio HostClock)
     var t0: Double = 0
@@ -150,6 +170,10 @@ final class RaceEngine: ObservableObject {
     }
 
     private func tick() {
+        hub.setFar(farActive && !calibrating)
+        if farStarts.contains(where: { HostClock.now() - $0.t0 > 600 }) {
+            farStarts.removeAll { HostClock.now() - $0.t0 > 600 }
+        }
         let g = hub.active(now: HostClock.now())
         if g != gates { gates = g }
         tickCount += 1
@@ -186,7 +210,7 @@ final class RaceEngine: ObservableObject {
         currentRun += 1
         let run = currentRun
         currentRaceId = UUID()
-        raceIdForRun[run] = currentRaceId
+        recoveryEnd = nil
         resultTime = nil
         reactionMs = nil
         lastRaceId = nil
@@ -196,7 +220,8 @@ final class RaceEngine: ObservableObject {
         UserDefaults.standard.set(distance, forKey: "distance")
         phase = .armed
 
-        if mode.usesRemote { hub.setArmed(true, run: run) }
+        hub.setFar(farActive)
+        if mode.usesRemote && !farActive { hub.setArmed(true, run: run) }
         if mode.usesLocalCamera { camera.arm() }
 
         timeoutItem?.cancel()
@@ -236,6 +261,13 @@ final class RaceEngine: ObservableObject {
             }
             self.t0 = self.signal.scheduleBeep(after: hold)
             self.phase = .running
+            if self.farActive {
+                self.addFarStart()
+                DispatchQueue.main.asyncAfter(deadline: .now() + hold + 1.5) { [weak self] in
+                    guard let self = self, self.currentRun == run, self.phase == .running else { return }
+                    self.releaseAfterFarStart()
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in
                 guard let self = self, self.currentRun == run, self.phase == .running else { return }
                 self.statusText = "VIA!"
@@ -254,7 +286,26 @@ final class RaceEngine: ObservableObject {
         statusText = message
     }
 
+    private func addFarStart() {
+        farStarts.append(FarStart(raceId: currentRaceId, t0: t0, distance: distance, runners: runners,
+                                  sessionId: activeSessionId, mode: mode, reactionMs: nil, first: nil))
+    }
+
+    private func releaseAfterFarStart() {
+        phase = .idle
+        camera.disarm()
+        statusText = "Partenza registrata, aspetto l’arrivo"
+    }
+
+    func dropLastFarStart() {
+        if let i = farStarts.lastIndex(where: { $0.first == nil }) { farStarts.remove(at: i) }
+        statusText = "Partenza annullata"
+    }
+
     func displayTime() -> Double {
+        if phase == .idle, farActive, let s = farStarts.last, s.first == nil {
+            return max(0, HostClock.now() - s.t0)
+        }
         switch phase {
         case .running:
             return max(0, HostClock.now() - t0)
@@ -283,7 +334,13 @@ final class RaceEngine: ObservableObject {
         switch mode {
         case .flying:
             if !reversed {
-                if phase == .armed { startClock(at: t) }
+                if phase == .armed {
+                    startClock(at: t)
+                    if farActive {
+                        addFarStart()
+                        releaseAfterFarStart()
+                    }
+                }
             } else if phase == .running && t > t0 + 0.2 {
                 finish(at: t, uncertainty: remoteUnc, remoteRaw: nil)
             }
@@ -295,6 +352,7 @@ final class RaceEngine: ObservableObject {
             if measureReaction && phase == .running && reactionMs == nil && t > rearmTime {
                 let ms = (t - t0) * 1000
                 reactionMs = ms
+                if farActive, !farStarts.isEmpty { farStarts[farStarts.count - 1].reactionMs = ms }
                 if ms < 100 { statusText = "Partenza anticipata" }
             }
         case .manual:
@@ -306,6 +364,10 @@ final class RaceEngine: ObservableObject {
         if calibrating && run == calibRunId {
             calibRemoteT = rawTime
             checkCalibration()
+            return
+        }
+        if run == -1 {
+            farArrival(rawTime, rttMs: rttMs)
             return
         }
         guard mode.usesRemote, run == currentRun else { return }
@@ -342,14 +404,15 @@ final class RaceEngine: ObservableObject {
         hub.setArmed(false, run: run)
         camera.disarm()
         timeoutItem?.cancel()
-        raceT0ForRun[run] = base
-        if let raw = remoteRaw { acceptedRawForRun[run] = raw }
+        if let raw = remoteRaw { accepted.append((raw: raw, raceId: raceId, base: base)) }
 
         let athlete = runners.count == 1 ? runners[0] : ""
         let r = Run(athlete: athlete, distance: distance, mode: mode, time: elapsed,
                     uncertaintyMs: uncertainty, raceId: raceId, sessionId: activeSessionId,
                     reactionMs: reactionMs)
+        announce(r)
         store.addAssigning(r)
+        startRecovery(after: athlete)
         lastRaceId = raceId
         UINotificationFeedbackGenerator().notificationOccurred(.success)
 
@@ -360,6 +423,66 @@ final class RaceEngine: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                 self?.stripPending = false
             }
+        }
+    }
+
+    /// Arrivo ricevuto in ritardo dal traguardo lontano: lo abbina all'ultima partenza compatibile.
+    private func farArrival(_ raw: Double, rttMs: Double?) {
+        let t = raw - settings.remoteCorrection
+        // 12,5 m/s: nessuno corre più veloce, quindi i passaggi anticipati sono falsi
+        guard let i = farStarts.lastIndex(where: { t - $0.t0 >= $0.distance / 12.5 && t - $0.t0 < 600 }) else { return }
+        let s = farStarts[i]
+        if let f = s.first, t - f > 4 || t <= f { return }
+        let athlete = (s.first == nil && s.runners.count == 1) ? s.runners[0] : ""
+        if s.first == nil { farStarts[i].first = t }
+        accepted.append((raw: raw, raceId: s.raceId, base: s.t0))
+        let r = Run(date: Date(timeIntervalSinceNow: t - HostClock.now()), athlete: athlete,
+                    distance: s.distance, mode: s.mode, time: t - s.t0,
+                    uncertaintyMs: rttMs.map { $0 / 2 }, raceId: s.raceId, sessionId: s.sessionId,
+                    reactionMs: s.reactionMs)
+        if s.first == nil { announce(r) }
+        store.addAssigning(r)
+        if phase == .idle || phase == .finished {
+            lastRaceId = s.raceId
+            resultTime = t - s.t0
+            reactionMs = s.reactionMs
+            phase = .finished
+            statusText = "Arrivo ricevuto"
+            if s.first == nil { startRecovery(after: athlete) }
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    // MARK: Voce e recupero
+
+    /// Da chiamare prima di salvare la prova, per riconoscere il record.
+    private func announce(_ r: Run) {
+        guard settings.speakResult else { return }
+        let time = fmtTime(r.time).replacingOccurrences(of: ".", with: ",")
+        let old = store.runs.filter { $0.athlete == r.athlete && $0.distance == r.distance }.map { $0.time }.min()
+        let record = !r.athlete.isEmpty && old.map { r.time < $0 } == true
+        signal.say(record ? "\(time). Record personale!" : time)
+    }
+
+    private func startRecovery(after athlete: String) {
+        guard let s = activeSession,
+              let name = athlete.isEmpty ? runners.first : athlete,
+              let next = store.cellFor(athlete: name, session: s, excluding: nil) else { return }
+        // se il tempo non è ancora assegnato, la casella libera è quella appena corsa
+        let endOfSeries = athlete.isEmpty ? next.1 == s.plan.reps : next.1 == 1
+        let seconds = Double(endOfSeries ? s.plan.seriesRecoverySec : s.plan.recoverySec)
+        guard seconds > 0 else { return }
+        let end = Date().addingTimeInterval(seconds)
+        recoveryEnd = end
+        if seconds > 15 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds - 10) { [weak self] in
+                if self?.recoveryEnd == end { self?.signal.say("Dieci secondi") }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard self?.recoveryEnd == end else { return }
+            self?.signal.say("Recupero finito")
+            self?.recoveryEnd = nil
         }
     }
 
@@ -384,13 +507,12 @@ final class RaceEngine: ObservableObject {
         }
     }
 
-    private func receiveStrip(run: Int, rawT: Double, jpeg: Data, times: [Double]) {
-        guard let raceId = raceIdForRun[run], let base = raceT0ForRun[run],
-              let accepted = acceptedRawForRun[run], abs(accepted - rawT) < 0.002,
+    private func receiveStrip(rawT: Double, jpeg: Data, times: [Double]) {
+        guard let match = accepted.last(where: { abs($0.raw - rawT) < 0.002 }),
               times.count > 5, !jpeg.isEmpty else { return }
-        let rel = times.map { $0 - settings.remoteCorrection - base }
-        let info = StripInfo(raceId: raceId, colTimes: rel, source: "Safari")
-        store.saveStrip(raceId: raceId, jpeg: jpeg, info: info)
+        let rel = times.map { $0 - settings.remoteCorrection - match.base }
+        let info = StripInfo(raceId: match.raceId, colTimes: rel, source: "Safari")
+        store.saveStrip(raceId: match.raceId, jpeg: jpeg, info: info)
         stripTick += 1
         stripPending = false
     }
@@ -400,6 +522,7 @@ final class RaceEngine: ObservableObject {
     func startCalibration() {
         guard phase == .idle || phase == .finished else { return }
         calibrating = true
+        hub.setFar(false)
         calibDeltas = []
         calibCount = 0
         calibLocalT = nil
@@ -463,7 +586,7 @@ final class RaceEngine: ObservableObject {
             hub.touch(id)
             let s = hub.state()
             let known = hub.isKnown(id)
-            return WebResponse.json("{\"armed\":\(s.armed),\"run\":\(s.run),\"known\":\(known)}")
+            return WebResponse.json("{\"armed\":\(s.armed),\"run\":\(s.run),\"known\":\(known),\"far\":\(hub.isFar())}")
 
         case ("POST", "/api/sync"):
             let j = req.json
@@ -485,13 +608,12 @@ final class RaceEngine: ObservableObject {
 
         case ("POST", "/api/strip"):
             let j = req.json
-            let run = (j["run"] as? Int) ?? -1
             let t = (j["t"] as? Double) ?? 0
             let times = (j["times"] as? [Double]) ?? []
             var jpeg = Data()
             if let b64 = j["jpeg"] as? String, let d = Data(base64Encoded: b64) { jpeg = d }
             DispatchQueue.main.async { [weak self] in
-                self?.receiveStrip(run: run, rawT: t, jpeg: jpeg, times: times)
+                self?.receiveStrip(rawT: t, jpeg: jpeg, times: times)
             }
             return WebResponse.json("{\"ok\":true}")
 

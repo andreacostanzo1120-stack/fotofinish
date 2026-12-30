@@ -37,6 +37,7 @@ struct RootView: View {
                 .tabItem { Label("Altro", systemImage: "ellipsis.circle") }
                 .tag(3)
         }
+        .tint(Theme.track)
         .preferredColorScheme(settings.colorScheme)
         .dynamicTypeSize(settings.typeRange)
     }

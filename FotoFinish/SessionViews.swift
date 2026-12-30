@@ -178,6 +178,8 @@ struct NewSessionSheet: View {
                             }
                         }
                     }
+                    TextField("Tempo obiettivo in secondi (facoltativo)", value: $session.plan.target, format: .number)
+                        .keyboardType(.decimalPad)
                     Stepper("Recupero tra ripetizioni: \(fmtDuration(Double(session.plan.recoverySec)))",
                             value: $session.plan.recoverySec, in: 0...900, step: 15)
                     Stepper("Recupero tra serie: \(fmtDuration(Double(session.plan.seriesRecoverySec)))",
@@ -403,10 +405,11 @@ struct TimesGrid: View {
         let next = store.cellFor(athlete: a, session: session, excluding: nil)
         let avgText = times.isEmpty ? "—" : fmtTime(times.reduce(0, +) / Double(times.count))
         return HStack(spacing: 6) {
-            Text(a)
-                .font(.subheadline)
-                .lineLimit(1)
-                .frame(width: 84, alignment: .leading)
+            HStack(spacing: 4) {
+                Avatar(name: a, size: 22)
+                Text(a).font(.subheadline).lineLimit(1)
+            }
+            .frame(width: 84, alignment: .leading)
             ForEach(1...reps, id: \.self) { r in
                 cell(a, s, r, next)
             }
@@ -427,10 +430,13 @@ struct TimesGrid: View {
         if let n = next { isNext = (n.0 == s && n.1 == r) }
         let isBest = run != nil && run?.time == columnBest(s, r)
         let text = run.map { fmtTime($0.time) } ?? "—"
+        var color = Color.primary
+        if let r = run, let target = session.plan.target { color = r.time <= target ? .green : .red }
         return Button {
             onSelect(CellRef(athlete: a, series: s, rep: r))
         } label: {
             Text(text)
+                .foregroundColor(color)
                 .font(.subheadline.monospacedDigit().weight(isBest ? .bold : .regular))
                 .frame(width: 64, height: 36)
                 .background(isBest ? Color.green.opacity(0.25) : Color(.secondarySystemBackground))
@@ -782,6 +788,12 @@ struct InfoView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Programma").font(.subheadline.weight(.semibold))
+                TextField("Tempo obiettivo in secondi (facoltativo)", value: Binding(
+                    get: { session.plan.target },
+                    set: { v in store.updateSession(session.id) { $0.plan.target = v } }
+                ), format: .number)
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
                 Stepper("Serie: \(session.plan.series)", value: Binding(
                     get: { session.plan.series },
                     set: { v in store.updateSession(session.id) { $0.plan.series = v } }

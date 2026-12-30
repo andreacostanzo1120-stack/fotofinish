@@ -1,3 +1,17 @@
+FOTOFINISH v0.3 - AGGIORNAMENTO
+===============================
+1. Estrai lo zip.
+2. GitHub > repository > "Add file" > "Upload files".
+3. Trascina la cartella "FotoFinish" (contiene anche l'icona in Assets.xcassets) e "project.yml". "Commit changes".
+4. A build verde scarica l'IPA e installalo con Sideloadly. Se rossa, incolla gli errori del Summary.
+
+TRAGUARDO LONTANO (100 m)
+1. Telefoni vicini: hotspot attivo, pagina aperta, "Attiva fotocamera".
+2. App: Gara > Cambia > attiva "Traguardo lontano".
+3. Porta il secondo telefono al traguardo, fermo, schermo acceso. Non ricaricare la pagina.
+4. Premi VIA. L'arrivo compare quando il secondo telefono torna collegato.
+   Se non si ricollega da solo: Impostazioni > Wi-Fi e scegli l'hotspot, poi torna in Safari.
+
 FOTOFINISH v0.2 - COME AGGIORNARE (hai gia' il repository su GitHub)
 ====================================================================
 

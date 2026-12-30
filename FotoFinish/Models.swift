@@ -73,6 +73,7 @@ struct Plan: Codable, Equatable {
     var distance = 100.0
     var recoverySec = 120
     var seriesRecoverySec = 300
+    var target: Double?
 
     var label: String { "\(series)×\(reps)×\(fmtDist(distance))" }
     var total: Int { series * reps }

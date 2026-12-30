@@ -7,17 +7,21 @@ import CoreImage.CIFilterBuiltins
 struct Chip: View {
     let title: String
     let selected: Bool
+    var avatar = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack(spacing: 6) {
+                if avatar { Avatar(name: title, size: 24) }
+                Text(title)
+            }
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(selected ? Color.accentColor : Color(.secondarySystemBackground))
-                .foregroundColor(selected ? .white : .primary)
+                .background(selected ? Theme.color(for: avatar ? title : "").opacity(0.22) : Color(.secondarySystemBackground))
                 .clipShape(Capsule())
+                .overlay(Capsule().stroke(selected ? Color.primary : Color.clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
     }
@@ -36,41 +40,50 @@ struct MainButton: View {
             if isBusy { e.cancel() } else { e.startRun() }
         } label: {
             Text(label)
-                .font(.largeTitle.bold())
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, minHeight: 76)
+                .background(isBusy ? Theme.night : Theme.track)
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 2).padding(5))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(isBusy ? .red : .green)
+        .buttonStyle(.plain)
     }
 }
 
 struct TimeBlock: View {
     @EnvironmentObject var e: RaceEngine
 
-    private var statusColor: Color {
+    private var background: Color {
         switch e.phase {
-        case .idle: return .secondary
-        case .armed: return .orange
-        case .running: return .red
-        case .finished: return .green
+        case .idle: return Theme.night
+        case .armed: return Theme.amber
+        case .running: return Theme.track
+        case .finished: return Theme.finish
         }
     }
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             TimelineView(.periodic(from: .now, by: 0.03)) { _ in
                 Text(fmtTime(e.displayTime()))
-                    .font(.system(size: 80, weight: .semibold, design: .rounded).monospacedDigit())
-                    .minimumScaleFactor(0.5)
+                    .font(.system(size: 92, weight: .bold, design: .rounded).monospacedDigit())
+                    .minimumScaleFactor(0.4)
                     .lineLimit(1)
             }
             Text(e.statusText)
                 .font(.title3.weight(.semibold))
-                .foregroundColor(statusColor)
                 .multilineTextAlignment(.center)
         }
+        .foregroundColor(.white)
+        .padding(.top, 18)
+        .padding(.bottom, 24)
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
+        .background(background)
+        .overlay(alignment: .bottom) { FinishStrip() }
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .animation(.easeInOut(duration: 0.25), value: e.phase)
     }
 }
 
@@ -117,6 +130,7 @@ struct RaceView: View {
     @EnvironmentObject var settings: AppSettings
     @State private var showConnect = false
     @State private var showAddAthlete = false
+    @State private var showSetup = false
 
     private var isBusy: Bool {
         e.phase == .armed || e.phase == .running
@@ -146,6 +160,7 @@ struct RaceView: View {
             }
         }
         .statusBar(hidden: settings.fieldMode)
+        .sheet(isPresented: $showSetup) { setupSheet }
         .sheet(isPresented: $showConnect) {
             NavigationStack { ConnectView(showsClose: true) }
         }
@@ -158,30 +173,82 @@ struct RaceView: View {
 
     private var normal: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 if let s = e.activeSession {
                     SessionBanner(session: s)
                 }
+                setupButton
                 TimeBlock()
-                if e.mode.usesRemote { gateStatus }
-                MainButton()
-                if e.phase == .finished {
-                    RaceResultCard()
-                }
-                modePicker
                 runnersRow
-                if e.activeSession == nil {
-                    distanceRow
-                } else {
-                    Text("Distanza dal programma: \(fmtDist(e.distance)) m")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+                if e.farActive && e.farWaiting > 0 {
+                    HStack {
+                        Text("Arrivi attesi: \(e.farWaiting)")
+                        Spacer()
+                        Button("Annulla l’ultima partenza") { e.dropLastFarStart() }
+                    }
+                    .font(.footnote)
                 }
+                if let end = e.recoveryEnd {
+                    RecoveryCard(end: end) { e.recoveryEnd = nil }
+                }
+                if e.phase == .finished { RaceResultCard() }
+                if e.mode.usesRemote { gateStatus }
                 if e.needsCamera {
                     CameraBlock(camera: e.camera, sensitivity: $e.cameraSensitivity)
                 }
             }
             .padding()
+        }
+        .safeAreaInset(edge: .bottom) {
+            MainButton()
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+        }
+    }
+
+    private var setupButton: some View {
+        Button {
+            showSetup = true
+        } label: {
+            HStack {
+                Image(systemName: e.mode.icon).foregroundColor(Theme.track)
+                Text("\(e.mode.title), \(fmtDist(e.distance)) m")
+                    .font(.headline)
+                if e.farActive { Text("traguardo lontano").font(.footnote).foregroundColor(.secondary) }
+                Spacer()
+                Text("Cambia").font(.subheadline)
+            }
+            .padding(12)
+            .background(Color(.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+    }
+
+    private var setupSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    modePicker
+                    if e.activeSession == nil {
+                        distanceRow
+                    } else {
+                        Text("La distanza viene dal programma di allenamento.")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("La prova")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fine") { showSetup = false }
+                }
+            }
         }
     }
 
@@ -242,6 +309,13 @@ struct RaceView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+            if e.mode.usesRemote && !(e.mode == .flying && e.reversed) {
+                Toggle("Traguardo lontano (es. 100 m)", isOn: $settings.farMode)
+                    .font(.subheadline)
+                Text("Collega e sincronizza i telefoni da vicino, attiva la fotocamera sul secondo, poi portalo al traguardo. I tempi arrivano quando torna vicino. Non chiudere né ricaricare la pagina.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
         }
         .disabled(isBusy)
     }
@@ -257,7 +331,7 @@ struct RaceView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(athleteOptions, id: \.self) { name in
-                        Chip(title: name, selected: e.runners.contains(name)) {
+                        Chip(title: name, selected: e.runners.contains(name), avatar: true) {
                             e.toggleRunner(name)
                         }
                     }
@@ -434,6 +508,7 @@ struct ResultRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(place)°").font(.headline).frame(width: 30, alignment: .leading)
+                if !run.athlete.isEmpty { Avatar(name: run.athlete) }
                 Text(fmtTime(run.time))
                     .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
                 Spacer()
@@ -456,6 +531,11 @@ struct ResultRow: View {
                     Text(String(format: "%.1f km/h", run.speedKMH))
                 }
                 if let g = gapText { Text(g) }
+                if let sid = run.sessionId,
+                   let target = store.sessions.first(where: { $0.id == sid })?.plan.target {
+                    Text("obiettivo \(fmtSigned(run.time - target))")
+                        .foregroundColor(run.time <= target ? .green : .red)
+                }
                 if let u = run.uncertaintyMs { Text("± \(Int(u.rounded())) ms") }
                 if let s = run.series, let r = run.rep { Text("serie \(s), rip. \(r)") }
             }

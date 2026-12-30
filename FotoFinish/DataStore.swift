@@ -15,9 +15,13 @@ final class AppSettings: ObservableObject {
     @Published var holdMax: Double = 2.6 { didSet { d.set(holdMax, forKey: "holdMax") } }
     @Published var maxFPS: Int = 240 { didSet { d.set(maxFPS, forKey: "maxFPS") } }
     @Published var remoteCorrection: Double = 0 { didSet { d.set(remoteCorrection, forKey: "remoteCorrection") } }
+    @Published var farMode: Bool = false { didSet { d.set(farMode, forKey: "farMode") } }
+    @Published var speakResult: Bool = true { didSet { d.set(speakResult, forKey: "speakResult") } }
     @Published var fieldMode = false
 
     init() {
+        if d.object(forKey: "farMode") != nil { farMode = d.bool(forKey: "farMode") }
+        if d.object(forKey: "speakResult") != nil { speakResult = d.bool(forKey: "speakResult") }
         if d.object(forKey: "theme") != nil { theme = d.integer(forKey: "theme") }
         if d.object(forKey: "textSize") != nil { textSize = d.integer(forKey: "textSize") }
         if d.object(forKey: "leftToRight") != nil { leftToRight = d.bool(forKey: "leftToRight") }
@@ -139,6 +143,25 @@ final class DataStore: ObservableObject {
             .filter { $0.athlete == athlete && $0.distance == distance && cal.component(.year, from: $0.date) == year }
             .map { $0.time }
             .min()
+    }
+
+    /// Restituisce false se il nome è vuoto o già usato (eviterebbe di fondere due atleti).
+    @discardableResult
+    func rename(_ old: String, to newName: String) -> Bool {
+        let new = newName.trimmingCharacters(in: .whitespaces)
+        guard !new.isEmpty, !athletes.contains(new), !runs.contains(where: { $0.athlete == new }) else { return false }
+        athletes = athletes.map { $0 == old ? new : $0 }
+        runs = runs.map { r in
+            var n = r
+            if n.athlete == old { n.athlete = new }
+            return n
+        }
+        sessions = sessions.map { s in
+            var n = s
+            n.athletes = n.athletes.map { $0 == old ? new : $0 }
+            return n
+        }
+        return true
     }
 
     // MARK: Allenamenti

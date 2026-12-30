@@ -59,6 +59,7 @@ struct RunRow: View {
 
     var body: some View {
         HStack {
+            Avatar(name: run.athlete, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(run.athlete.isEmpty ? "Senza nome" : run.athlete)
                     .font(.headline)

@@ -57,6 +57,7 @@ struct MoreView: View {
 
                 Section("Start") {
                     Toggle("Voce “Ai vostri posti, pronti”", isOn: $settings.voiceOn)
+                    Toggle("Leggi il tempo all’arrivo", isOn: $settings.speakResult)
                     Stepper(value: $settings.holdMin, in: 1.0...4.0, step: 0.2) {
                         Text("Attesa minima prima del beep: \(String(format: "%.1f", settings.holdMin)) s")
                     }
@@ -103,7 +104,7 @@ struct MoreView: View {
                 }
 
                 Section {
-                    Text("FotoFinish 0.2 · tempi non omologati")
+                    Text("FotoFinish 0.3 · tempi non omologati")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -176,6 +177,8 @@ struct AthletesView: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var e: RaceEngine
     @State private var newName = ""
+    @State private var renaming: String?
+    @State private var renamedTo = ""
 
     var body: some View {
         List {
@@ -187,7 +190,18 @@ struct AthletesView: View {
             }
             Section("Atleti") {
                 ForEach(store.athletes, id: \.self) { name in
-                    Text(name)
+                    Button {
+                        renamedTo = name
+                        renaming = name
+                    } label: {
+                        HStack {
+                            Avatar(name: name)
+                            Text(name)
+                            Spacer()
+                            Image(systemName: "pencil").foregroundColor(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 .onDelete { offsets in
                     store.athletes.remove(atOffsets: offsets)
@@ -201,6 +215,19 @@ struct AthletesView: View {
             }
         }
         .navigationTitle("Atleti")
+        .alert("Rinomina atleta", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Nome", text: $renamedTo)
+            Button("Salva") {
+                let new = renamedTo.trimmingCharacters(in: .whitespaces)
+                if let old = renaming, store.rename(old, to: new) {
+                    e.runners = e.runners.map { $0 == old ? new : $0 }
+                }
+                renaming = nil
+            }
+            Button("Annulla", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Un nome già usato non viene accettato.")
+        }
     }
 
     private func add() {

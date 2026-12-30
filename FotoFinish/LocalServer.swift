@@ -209,6 +209,7 @@ final class LocalServer {
 final class Hub {
     private let lock = NSLock()
     private var armed = false
+    private var far = false
     private var run = 0
     private var gates: [Int: GateInfo] = [:]
     private var nextId = 1
@@ -218,6 +219,18 @@ final class Hub {
         armed = a
         run = r
         lock.unlock()
+    }
+
+    func setFar(_ f: Bool) {
+        lock.lock()
+        far = f
+        lock.unlock()
+    }
+
+    func isFar() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return far
     }
 
     func state() -> (armed: Bool, run: Int) {
