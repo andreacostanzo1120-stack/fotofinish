@@ -56,7 +56,7 @@ struct MoreView: View {
                 }
 
                 Section("Start") {
-                    Toggle("Voce “Ai vostri posti, pronti”", isOn: $settings.voiceOn)
+                    Toggle("Voce “Pronti”", isOn: $settings.voiceOn)
                     Toggle("Leggi il tempo all’arrivo", isOn: $settings.speakResult)
                     Stepper(value: $settings.holdMin, in: 1.0...4.0, step: 0.2) {
                         Text("Attesa minima prima del beep: \(String(format: "%.1f", settings.holdMin)) s")
@@ -104,7 +104,7 @@ struct MoreView: View {
                 }
 
                 Section {
-                    Text("FotoFinish 0.3 · tempi non omologati")
+                    Text("FotoFinish 0.4 · tempi non omologati")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -299,7 +299,7 @@ struct GuideView: View {
             Section("Un tempo, in tre passi") {
                 Text("1. Gara: scegli la modalità e chi corre.")
                 Text("2. Tocca VIA (o ARMA nella volata).")
-                Text("3. Il tempo compare da solo e viene salvato.")
+                Text("3. Premi TERMINA, poi scegli di chi è ogni tempo.")
             }
             Section("Le tre modalità") {
                 Text("Sparo: questo telefono dà il via con voce e beep, l’altro telefono ferma il tempo all’arrivo.")

@@ -35,9 +35,9 @@ struct MainButton: View {
     }
 
     var body: some View {
-        let label = isBusy ? "ANNULLA" : (e.mode == .flying ? "ARMA" : "VIA")
+        let label = e.phase == .running ? "TERMINA" : (isBusy ? "ANNULLA" : (e.mode == .flying ? "ARMA" : "VIA"))
         Button {
-            if isBusy { e.cancel() } else { e.startRun() }
+            if e.phase == .running { e.terminate() } else if isBusy { e.cancel() } else { e.startRun() }
         } label: {
             Text(label)
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
@@ -180,18 +180,10 @@ struct RaceView: View {
                 setupButton
                 TimeBlock()
                 runnersRow
-                if e.farActive && e.farWaiting > 0 {
-                    HStack {
-                        Text("Arrivi attesi: \(e.farWaiting)")
-                        Spacer()
-                        Button("Annulla l’ultima partenza") { e.dropLastFarStart() }
-                    }
-                    .font(.footnote)
-                }
                 if let end = e.recoveryEnd {
                     RecoveryCard(end: end) { e.recoveryEnd = nil }
                 }
-                if e.phase == .finished { RaceResultCard() }
+                if e.lastRaceId != nil && (e.phase == .running || e.phase == .finished) { RaceResultCard() }
                 if e.mode.usesRemote { gateStatus }
                 if e.needsCamera {
                     CameraBlock(camera: e.camera, sensitivity: $e.cameraSensitivity)
@@ -339,7 +331,7 @@ struct RaceView: View {
                 }
             }
             if e.runners.count > 1 {
-                Text("Più atleti: dopo l’arrivo tocca il tempo e scegli chi è.")
+                Text("Premi TERMINA quando sono arrivati tutti, poi scegli di chi è ogni tempo.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -446,7 +438,7 @@ struct RaceResultCard: View {
     var body: some View {
         let runs = e.lastRaceRuns
         VStack(alignment: .leading, spacing: 12) {
-            Text(runs.count > 1 ? "Arrivi" : "Risultato").font(.headline)
+            Text("Passaggi: \(runs.count)").font(.headline)
             ForEach(Array(runs.enumerated()), id: \.element.id) { idx, r in
                 ResultRow(run: r, place: idx + 1, leader: runs.first)
             }
@@ -517,6 +509,7 @@ struct ResultRow: View {
                         Button(name) { store.assign(run.id, athlete: name) }
                     }
                     Button("Senza nome") { store.assign(run.id, athlete: "") }
+                    Button("Elimina passaggio", role: .destructive) { store.delete(ids: [run.id]) }
                 } label: {
                     Label(run.athlete.isEmpty ? "Assegna atleta" : run.athlete, systemImage: "person.fill")
                         .font(.subheadline.weight(.semibold))
@@ -615,7 +608,7 @@ struct ConnectView: View {
     var body: some View {
         List {
             Section("Come collegare il secondo telefono") {
-                Text("1. Su questo iPhone attiva Hotspot personale (Impostazioni).")
+                Text("1. Su questo iPhone attiva Hotspot personale e “Compatibilità massima” (più portata).")
                 Text("2. Sul secondo telefono collegati a quel Wi‑Fi.")
                 Text("3. Inquadra il QR con la Fotocamera del secondo telefono e apri il link in Safari.")
                 Text("4. Se Safari avvisa del certificato: Mostra dettagli, poi “visita questo sito web”. Succede una volta sola.")

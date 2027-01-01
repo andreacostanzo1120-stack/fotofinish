@@ -88,13 +88,14 @@
   var cur = new Float32Array(N), bg = new Float32Array(N);
 
   // Registro circolare delle colonne di immagine (fotofinish a scansione di linea)
-  var STRIP_H = 360, CAP = 700;
+  var STRIP_H = 360, CAP = 1500;
   var rc = document.createElement('canvas');
   rc.width = CAP; rc.height = STRIP_H;
   var rcx = rc.getContext('2d');
   var rTimes = new Float64Array(CAP);   // millisecondi di performance.now()
   var rWrite = 0;
 
+  var lineFree = true, clearSince = 0, lastFire = -1e9, clusterStart = 0;
   var far = false, queue = [], flushing = false, syncPerf = 0;
   var gateId = 0, offset = 0, rtt = null, syncN = 0;
   var camOn = false, wakeLock = null;
@@ -204,7 +205,7 @@
       if (hostArmed && armedRun !== hostRun) {
         armedRun = hostRun;
         learnUntil = performance.now() + 900;
-        deadUntil = 0; streak = 0; bgReady = false;
+        deadUntil = 0; streak = 0; bgReady = false; lineFree = true; clearSince = 0;
       }
       if (!hostArmed) armedRun = -2;
       refreshStatus();
@@ -234,11 +235,11 @@
   }
 
   // Immagine del fotofinish attorno al passaggio
-  function buildStrip(fireT) {
+  function buildStrip(from, fireT) {
     var idx = [];
     for (var k = Math.max(0, rWrite - CAP); k < rWrite; k++) {
       var tt = rTimes[k % CAP];
-      if (tt >= fireT - 1500 && tt <= fireT + 3000) idx.push(k);
+      if (tt >= from && tt <= fireT + 3000) idx.push(k);
     }
     if (idx.length < 10) return null;
     var out = document.createElement('canvas');
@@ -257,32 +258,40 @@
   function fire(tFirst) {
     var item = { t: tFirst, run: far ? -1 : armedRun, off: offset, syncAt: syncPerf, strip: null, ready: false, sent: null };
     queue.push(item);
-    if (queue.length > 30) queue.shift();
+    if (queue.length > 100) queue.shift();
+    if (tFirst - lastFire > 15000) clusterStart = tFirst;
+    lastFire = tFirst;
     setStatus('Passaggio rilevato', far ? 'Lo invio appena sono collegato' : 'Tempo inviato al telefono principale');
     flash();
-    setTimeout(function () { item.strip = buildStrip(item.t); item.ready = true; flush(); }, 3300);
+    setTimeout(function () {
+      // una sola immagine, dopo l’ultimo passaggio di un gruppo
+      if (item.t === lastFire) item.strip = buildStrip(Math.max(clusterStart - 1500, item.t - 18000), item.t);
+      item.ready = true; flush();
+    }, 3300);
     flush();
   }
 
   async function flush() {
     if (flushing) return;
     flushing = true;
-    while (queue.length) {
-      var it = queue[0];
-      if (it.sent === null) {
-        // correzione della deriva tra la sincronizzazione prima e quella dopo il passaggio
-        var off = it.off;
-        if (far && await syncClock(15) && syncPerf > it.syncAt) {
-          off += (offset - it.off) * Math.max(0, Math.min(1, (it.t - it.syncAt) / (syncPerf - it.syncAt)));
-        }
-        var hostT = it.t / 1000 + off;
-        if (!await postJSON('/api/trigger', { id: gateId, run: it.run, t: hostT, rtt: rtt }, 3)) break;
-        it.sent = { t: hostT, off: off };
+    // prima tutti i tempi, poi le immagini
+    for (var n = 0; n < queue.length; n++) {
+      var it = queue[n];
+      if (it.sent !== null) continue;
+      // correzione della deriva tra la sincronizzazione prima e quella dopo il passaggio
+      var off = it.off;
+      if (far && await syncClock(15) && syncPerf > it.syncAt) {
+        off += (offset - it.off) * Math.max(0, Math.min(1, (it.t - it.syncAt) / (syncPerf - it.syncAt)));
       }
-      if (!it.ready) break;
-      if (it.strip) {
-        var times = it.strip.perf.map(function (p) { return p / 1000 + it.sent.off; });
-        if (!await postJSON('/api/strip', { id: gateId, t: it.sent.t, times: times, jpeg: it.strip.jpeg }, 2)) break;
+      var hostT = it.t / 1000 + off;
+      if (!await postJSON('/api/trigger', { id: gateId, run: it.run, t: hostT, rtt: rtt }, 3)) break;
+      it.sent = { t: hostT, off: off };
+    }
+    while (queue.length && queue[0].sent !== null && queue[0].ready) {
+      var q = queue[0];
+      if (q.strip) {
+        var times = q.strip.perf.map(function (p) { return p / 1000 + q.sent.off; });
+        if (!await postJSON('/api/strip', { id: gateId, t: q.sent.t, times: times, jpeg: q.strip.jpeg }, 2)) break;
       }
       queue.shift();
     }
@@ -330,16 +339,21 @@
       streak = 0;
       return;
     }
+    // nuovo passaggio solo dopo che la linea è tornata libera
     if (ratioNow > thr()) {
+      clearSince = 0;
       if (streak === 0) streakT = t;
       streak++;
-      if (streak >= 2 && now > deadUntil) {
-        deadUntil = now + 1500;
-        streak = 0;
+      if (lineFree && streak >= 2 && now > deadUntil) {
+        deadUntil = now + 300;
+        lineFree = false;
         fire(streakT);
       }
+      if (t - streakT > 3000) bg.set(cur);
     } else {
       streak = 0;
+      if (!clearSince) clearSince = now;
+      if (now - clearSince >= 150) lineFree = true;
       var a = 1 / Math.max(fpsNow, 15) / 1.5;
       for (k = 0; k < N; k++) bg[k] += (cur[k] - bg[k]) * a;
     }

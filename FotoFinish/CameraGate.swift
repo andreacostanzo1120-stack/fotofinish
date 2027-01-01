@@ -33,10 +33,10 @@ final class CameraGate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     var targetFPS: Double = 240
 
     // Registro circolare delle colonne di immagine sulla linea (fotofinish a scansione)
-    private let ringCap = 2400
-    private let ringH = 720
-    private var ring = [UInt8](repeating: 0, count: 2400 * 720 * 4)
-    private var ringTimes = [Double](repeating: 0, count: 2400)
+    private let ringCap = 4800
+    private let ringH = 480
+    private var ring = [UInt8](repeating: 0, count: 4800 * 480 * 4)
+    private var ringTimes = [Double](repeating: 0, count: 4800)
     private var ringWrite = 0
     private let ringLock = NSLock()
 
@@ -49,6 +49,8 @@ final class CameraGate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var streak = 0
     private var streakStart = 0.0
     private var deadUntil = 0.0
+    private var lineFree = true
+    private var clearSince = 0.0
     private var frameCount = 0
     private var fpsWindowStart = 0.0
 
@@ -337,6 +339,8 @@ final class CameraGate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             bgReady = true
             streak = 0
             deadUntil = 0
+            lineFree = true
+            clearSince = 0
         }
 
         // Compensa le variazioni globali di luminosità
@@ -357,16 +361,22 @@ final class CameraGate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return
         }
 
+        // nuovo passaggio solo dopo che la linea è tornata libera
         if ratio > threshold {
+            clearSince = 0
             if streak == 0 { streakStart = pts }
             streak += 1
-            if streak >= 2 && pts > deadUntil {
-                deadUntil = pts + 1.5
-                streak = 0
+            if lineFree && streak >= 2 && pts > deadUntil {
+                deadUntil = pts + 0.3
+                lineFree = false
                 onTrigger?(streakStart)
             }
+            // qualcosa fermo sulla linea: diventa il nuovo sfondo
+            if pts - streakStart > 3 { bg = cur }
         } else {
             streak = 0
+            if clearSince == 0 { clearSince = pts }
+            if pts - clearSince >= 0.15 { lineFree = true }
             let rate = Float(1.0 / max(fps, 30.0) / 1.5)
             for i in 0..<total { bg[i] += (cur[i] - bg[i]) * rate }
         }

@@ -1,3 +1,10 @@
+FOTOFINISH v0.4 - AGGIORNAMENTO
+===============================
+GitHub > "Add file" > "Upload files": trascina la cartella "FotoFinish" e "project.yml", poi "Commit changes".
+Dopo l'installazione ricarica la pagina sul secondo telefono.
+
+HOTSPOT: Impostazioni > Hotspot personale > attiva "Compatibilita' massima" (2,4 GHz, piu' portata).
+
 FOTOFINISH v0.3 - AGGIORNAMENTO
 ===============================
 1. Estrai lo zip.

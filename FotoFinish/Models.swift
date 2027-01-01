@@ -42,7 +42,7 @@ enum RaceMode: String, CaseIterable, Identifiable, Codable {
     var hint: String {
         switch self {
         case .soundToRemote:
-            return "Questo telefono dà il via con voce e beep. L’arrivo lo rileva l’altro telefono (Safari) al traguardo."
+            return "Questo telefono dice “Pronti” e dà il via col beep. L’arrivo lo rileva l’altro telefono (Safari) al traguardo."
         case .flying:
             return "Il tempo parte al passaggio davanti a un telefono e si ferma al passaggio davanti all’altro."
         case .singlePhone:
